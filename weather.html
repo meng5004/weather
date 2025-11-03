@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>날씨 검색 • OpenWeatherMap</title>
+  <style>
+    :root{ --bg:#a9c6ff; --bg2:#87b4ff; --card:#c7d8ff; --text:#17304d; --muted:#365b86; --accent:#4caf83; --chip:#d7e5ff; }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:ui-sans-serif,-apple-system,Segoe UI,Roboto,Pretendard,"Noto Sans KR",Arial,"Apple SD Gothic Neo",sans-serif;background:radial-gradient(1200px 600px at 10% -10%,#95b9ff 0%,transparent 65%),linear-gradient(180deg,var(--bg),var(--bg2));color:var(--text);min-height:100svh;display:grid;place-items:center;padding:32px 16px}
+    .wrap{width:min(780px,100%);background:linear-gradient(180deg,rgba(255,255,255,.25),rgba(255,255,255,.2));border:1px solid rgba(255,255,255,.45);border-radius:32px;padding:28px;box-shadow:0 20px 60px rgba(89,123,183,.35) inset,0 10px 40px rgba(65,97,156,.25);backdrop-filter:blur(8px)}
+    .title{display:flex;align-items:center;gap:10px;justify-content:center;font-weight:800;font-size:clamp(22px,4.6vw,36px);margin:6px 0 18px;color:#fff;text-shadow:0 2px 10px rgba(43,76,141,.35)}
+    .search{display:grid;grid-template-columns:1fr auto;gap:12px;margin:0 0 14px}
+    .input{width:100%;padding:16px 18px;border-radius:18px;border:1px solid rgba(255,255,255,.55);background:#f4f7ff;color:var(--text);font-size:16px}
+    .btn-search{padding:16px 20px;border-radius:18px;background:var(--accent);border:1px solid rgba(0,0,0,.05);color:#fff;font-weight:800;cursor:pointer;box-shadow:0 6px 20px rgba(55,124,97,.35)}
+    .quick{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-start;margin:4px 0 18px}
+    .btn-chip{padding:10px 14px;border-radius:999px;background:var(--chip);border:1px solid rgba(30,60,110,.15);color:var(--muted);font-weight:700;cursor:pointer}
+    .card{background:linear-gradient(180deg,#d9e6ff,#cfe0ff);border:1px solid rgba(30,60,110,.18);border-radius:28px;padding:22px;box-shadow:inset 0 6px 18px rgba(255,255,255,.6),0 12px 30px rgba(55,86,140,.22)}
+    .place{text-align:center;font-weight:800;font-size:clamp(18px,3vw,28px)}
+    .temp{text-align:center;font-size:clamp(48px,12vw,82px);font-weight:900;margin:8px 0 6px}
+    .desc{text-align:center;font-size:clamp(16px,3.6vw,24px);color:var(--muted);margin-bottom:14px}
+    .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+    .stat{background:#e6efff;border:1px solid rgba(30,60,110,.14);border-radius:18px;padding:16px;display:grid;gap:6px;align-content:center}
+    .stat .k{display:flex;align-items:center;gap:8px;font-weight:800;color:#274b7e}
+    .stat .v{font-size:18px;font-weight:800}
+    .status{text-align:center;color:#274b7e;opacity:.9}
+    .error{color:#b23a3a}
+  </style>
+</head>
+<body>
+  <main class="wrap" role="application" aria-label="날씨 검색 앱">
+    <div class="title">🌤️ 날씨 검색</div>
+
+    <form class="search" id="search-form" aria-label="도시 검색">
+      <input id="city-input" class="input" type="search" placeholder="도시 이름을 입력하세요 (예: 서울 / 도쿄 / 파리 / 뉴욕 / Seoul,KR)" autocomplete="off" />
+      <button class="btn-search" type="submit" aria-label="검색">검색</button>
+    </form>
+
+    <nav class="quick" aria-label="주요 도시 (한국)">
+      <button class="btn-chip" data-city="Seoul,KR">서울</button>
+      <button class="btn-chip" data-city="Busan,KR">부산</button>
+      <button class="btn-chip" data-city="Incheon,KR">인천</button>
+      <button class="btn-chip" data-city="Daegu,KR">대구</button>
+      <button class="btn-chip" data-city="Daejeon,KR">대전</button>
+      <button class="btn-chip" data-city="Gwangju,KR">광주</button>
+      <button class="btn-chip" data-city="Ulsan,KR">울산</button>
+      <button class="btn-chip" data-city="Jeju,KR">제주</button>
+    </nav>
+
+    <section id="result" class="card" aria-live="polite" aria-busy="false">
+      <div class="status">도시를 불러오는 중…</div>
+    </section>
+  </main>
+
+  <script>
+    // ===== 설정 =====
+    const API_KEY = "9b534d71aa759adb8863657b5c8637a1";
+    const API_URL = "https://api.openweathermap.org/data/2.5/weather";
+    const GEO_URL = "https://api.openweathermap.org/geo/1.0/direct";
+
+    // ===== 엘리먼트 =====
+    const $result = document.getElementById('result');
+    const $form = document.getElementById('search-form');
+    const $input = document.getElementById('city-input');
+
+    // ===== 유틸 =====
+    function setBusy(isBusy){ $result.setAttribute('aria-busy', isBusy ? 'true' : 'false'); }
+    function setStatus(msg, isError=false){ $result.innerHTML = `<div class="status ${isError?'error':''}">${msg}</div>`; }
+    function formatWind(ms){ if (typeof ms !== 'number') return '-'; return (ms * 3.6).toFixed(1); }
+    function toLocalTimeAMPM(ts, tzOffset){ if (!ts || typeof tzOffset !== 'number') return '-'; const d = new Date((ts + tzOffset) * 1000); let h = d.getHours(); const m = String(d.getMinutes()).padStart(2,'0'); const am = h < 12 ? '오전' : '오후'; h = h % 12; if (h === 0) h = 12; return `${am} ${String(h).padStart(2,'0')}:${m}`; }
+
+    // ===== 어색 번역 보정 (영→한 + 일부 한글 치환) =====
+    const DESC_MAP = {
+      // 하늘 상태
+      'clear sky':'맑음',
+      'few clouds':'구름 조금',
+      'scattered clouds':'구름 낌',
+      'broken clouds':'대체로 흐림',
+      'overcast clouds':'흐림',
+      // 비/이슬비
+      'light rain':'약한 비', 'moderate rain':'보통 비', 'heavy intensity rain':'강한 비',
+      'very heavy rain':'매우 강한 비', 'extreme rain':'극심한 비',
+      'freezing rain':'어는 비', 'light intensity shower rain':'약한 소나기', 'shower rain':'소나기', 'heavy intensity shower rain':'강한 소나기',
+      'light intensity drizzle':'약한 이슬비', 'drizzle':'이슬비', 'heavy intensity drizzle':'강한 이슬비',
+      // 눈
+      'light snow':'약한 눈', 'snow':'눈', 'heavy snow':'강한 눈', 'sleet':'진눈깨비', 'light shower sleet':'약한 소낙눈/진눈깨비', 'shower sleet':'소낙눈/진눈깨비',
+      'light rain and snow':'약한 비와 눈', 'rain and snow':'비와 눈', 'light shower snow':'약한 소낙눈', 'shower snow':'소낙눈', 'heavy shower snow':'강한 소낙눈',
+      // 뇌우/안개류
+      'thunderstorm':'천둥번개', 'thunderstorm with light rain':'약한 비 동반 천둥번개', 'thunderstorm with rain':'비 동반 천둥번개', 'thunderstorm with heavy rain':'강한 비 동반 천둥번개',
+      'light thunderstorm':'약한 천둥번개', 'heavy thunderstorm':'강한 천둥번개', 'ragged thunderstorm':'불규칙한 천둥번개',
+      'thunderstorm with light drizzle':'약한 이슬비 동반 천둥번개', 'thunderstorm with drizzle':'이슬비 동반 천둥번개', 'thunderstorm with heavy drizzle':'강한 이슬비 동반 천둥번개',
+      'mist':'안개', 'smoke':'연무', 'haze':'실안개', 'sand/ dust whirls':'모래/먼지 소용돌이', 'fog':'짙은 안개', 'sand':'모래바람', 'dust':'먼지',
+      'volcanic ash':'화산재', 'squalls':'돌풍', 'tornado':'토네이도'
+    };
+    const DESC_KR_FIX = {
+      '튼 구름':'대체로 흐림', '부서진 구름':'대체로 흐림', '흩어진 구름':'구름 낌', '약간의 구름':'구름 조금', '온흐림':'흐림'
+    };
+    function mapDesc(desc){
+      if (!desc) return '';
+      const raw = String(desc).trim();
+      const lower = raw.toLowerCase();
+      if (DESC_MAP[lower]) return DESC_MAP[lower];        // 영문 → 한국어 매핑
+      if (DESC_KR_FIX[raw]) return DESC_KR_FIX[raw];      // 어색한 한글 치환
+      return raw;                                         // 기본 그대로
+    }
+
+    // ===== API 호출 =====
+    async function getWeather(q){
+      const controller = new AbortController();
+      const timer = setTimeout(()=>controller.abort(), 12000);
+      try{
+        setBusy(true); setStatus('불러오는 중…');
+        const url = new URL(API_URL);
+        url.searchParams.set('q', q);
+        url.searchParams.set('appid', API_KEY);
+        url.searchParams.set('units', 'metric');
+        url.searchParams.set('lang', 'en'); // 설명은 영어로 받아서 우리가 한국어로 매핑
+        const res = await fetch(url.toString(), { signal: controller.signal });
+        if (!res.ok) throw new Error(`요청 실패 (${res.status})`);
+        const data = await res.json();
+        renderWeather(data);
+      }catch(err){ console.error(err); setStatus('도시를 찾을 수 없거나 오류가 발생했습니다. 예: Seoul,KR / Gwangju,KR', true); }
+      finally{ clearTimeout(timer); setBusy(false); }
+    }
+
+    async function getWeatherByCoords(lat, lon){
+      const controller = new AbortController();
+      const timer = setTimeout(()=>controller.abort(), 12000);
+      try{
+        setBusy(true); setStatus('불러오는 중…');
+        const url = new URL(API_URL);
+        url.searchParams.set('lat', lat);
+        url.searchParams.set('lon', lon);
+        url.searchParams.set('appid', API_KEY);
+        url.searchParams.set('units', 'metric');
+        url.searchParams.set('lang', 'en'); // 동일하게 영어 → 한글 매핑
+        const res = await fetch(url.toString(), { signal: controller.signal });
+        if (!res.ok) throw new Error(`요청 실패 (${res.status})`);
+        const data = await res.json();
+        renderWeather(data);
+      }catch(err){ console.error(err); setStatus('현재 위치를 불러오지 못했습니다. 서울로 대체합니다.', true); await getWeather('Seoul,KR'); }
+      finally{ clearTimeout(timer); setBusy(false); }
+    }
+
+    async function getCoords(city){
+      const controller = new AbortController();
+      const timer = setTimeout(()=>controller.abort(), 10000);
+      try{
+        const url = `${GEO_URL}?q=${encodeURIComponent(city)}&limit=1&appid=${API_KEY}`;
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) throw new Error('지오코딩 실패');
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0){
+          return { lat: data[0].lat, lon: data[0].lon, name: data[0].local_names?.ko || data[0].name };
+        }
+        throw new Error('도시를 찾을 수 없습니다.');
+      }catch(e){ if (e.name === 'AbortError') throw new Error('지오코딩 시간 초과'); throw e; }
+      finally{ clearTimeout(timer); }
+    }
+
+    async function getWeatherByIP(){
+      const controller = new AbortController();
+      const timer = setTimeout(()=>controller.abort(), 8000);
+      try{
+        setStatus('IP 기반 위치 탐지 중…');
+        const r = await fetch('https://ipapi.co/json/', { signal: controller.signal });
+        if (!r.ok) throw new Error('ipapi 실패');
+        const j = await r.json();
+        if (j && typeof j.latitude === 'number' && typeof j.longitude === 'number'){
+          return { lat: j.latitude, lon: j.longitude };
+        }
+        throw new Error('ipapi 응답 형식 오류');
+      }catch(e){ if (e.name === 'AbortError') console.warn('IP 탐지 시간 초과'); else console.warn('IP 탐지 실패', e); return null; }
+      finally{ clearTimeout(timer); }
+    }
+
+    async function searchAndFetch(raw){
+      const q = (raw || '').trim();
+      if (!q) return;
+      try{
+        const loc = await getCoords(q);
+        if (loc.name) $input.value = loc.name;
+        await getWeatherByCoords(loc.lat, loc.lon);
+      }catch(e){ console.warn('지오코딩 실패, 직접 질의 시도', e); await getWeather(q); }
+    }
+
+    function requestGeo(){
+      return new Promise((resolve, reject) => {
+        if (!('geolocation' in navigator)) return reject(new Error('지원 안 함'));
+        if (!window.isSecureContext && location.hostname !== 'localhost') return reject(new Error('비보안 컨텍스트'));
+        setStatus('현재 위치 확인 중…');
+        const opt = { enableHighAccuracy: true, timeout: 8000, maximumAge: 300000 };
+        navigator.geolocation.getCurrentPosition(
+          pos => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+          err => reject(err),
+          opt
+        );
+      });
+    }
+
+    // ===== 렌더링 =====
+    function renderWeather(d){
+      const name = `${d.name || ''}${d.sys?.country ? ', ' + d.sys.country : ''}`.trim();
+      const temp = Math.round(d.main?.temp ?? NaN);
+      const feels = Math.round(d.main?.feels_like ?? NaN);
+      const rawDesc = d.weather?.[0]?.description || '';
+      const desc = mapDesc(rawDesc);
+      const icon = d.weather?.[0]?.icon || '01d';
+      const humidity = d.main?.humidity;
+      const wind = d.wind?.speed;
+      const tz = d.timezone || 0;
+      const sunrise = d.sys?.sunrise ? toLocalTimeAMPM(d.sys.sunrise, tz) : '-';
+
+      if (name) $input.value = name;
+
+      $result.innerHTML = `
+        <div style="display:grid;grid-template-columns:80px 1fr auto;gap:14px;align-items:center">
+          <img src="https://openweathermap.org/img/wn/${icon}@2x.png" alt="${desc}" width="80" height="80" />
+          <div>
+            <div class="place">${name || '—'}</div>
+            <div class="desc">${desc}</div>
+          </div>
+          <div class="temp">${isNaN(temp) ? '—' : temp + '°C'}</div>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="k">💧 <span>습도</span></div><div class="v">${humidity ?? '—'}%</div></div>
+          <div class="stat"><div class="k">🍃 <span>풍속</span></div><div class="v">${formatWind(wind)} km/h</div></div>
+          <div class="stat"><div class="k">🌡️ <span>체감온도</span></div><div class="v">${isNaN(feels) ? '—' : feels + '°C'}</div></div>
+          <div class="stat"><div class="k">🌅 <span>일출시간</span></div><div class="v">${sunrise}</div></div>
+        </div>`;
+    }
+
+    // ===== 이벤트 =====
+    document.querySelectorAll('.quick .btn-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const q = btn.getAttribute('data-city');
+        $input.value = q;
+        getWeather(q);
+      });
+    });
+
+    $form.addEventListener('submit', e => {
+      e.preventDefault();
+      const raw = ($input.value || '').trim();
+      searchAndFetch(raw);
+    });
+
+    // ===== 초기 로드: 지오로케이션 → IP → 서울 폴백 =====
+    (async () => {
+      const bootTimer = setTimeout(() => { setStatus('초기 위치 탐지가 지연되어 서울로 표시합니다.'); getWeather('Seoul,KR'); }, 14000);
+      try{ const { lat, lon } = await requestGeo(); await getWeatherByCoords(lat, lon); }
+      catch(e){ console.warn('지오로케이션 실패, IP로 대체', e); const ip = await getWeatherByIP(); if (ip) await getWeatherByCoords(ip.lat, ip.lon); else { setStatus('위치를 확인할 수 없어 서울로 표시합니다.'); await getWeather('Seoul,KR'); } }
+      finally{ clearTimeout(bootTimer); }
+    })();
+  </script>
+</body>
+</html>
